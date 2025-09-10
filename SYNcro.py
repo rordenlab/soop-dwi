@@ -139,7 +139,7 @@ def do_synthsr(input_path, output_path, is_gpu=False, is_ct=False):
     logging.info('Running: %s', ' '.join(cmd))
     subprocess.run(cmd, check=True)
 
-def do_brainchop(input_path, out_path, is_ct=False, model="mindgrab"):
+def do_brainchop(input_path, out_path, is_ct=False, model="mindgrab", apply_mask=False):
     """
     Run brainchop CLI from Python.
 
@@ -148,15 +148,26 @@ def do_brainchop(input_path, out_path, is_ct=False, model="mindgrab"):
     - out_path (str): Path to save output segmentation
     - is_ct (bool): If True, adds the --ct flag (default: False)
     - model (str): Model name to use (default: 'mindgrab')
+    - apply_mask (bool): if True, re-apply brainchop binary mask to brain output (default=False)
     """
+    out_path_mask=add_prefix('mask_',out_path)
     cmd = ["brainchop", "-m", model, "-i", input_path, "-o", out_path]
     if is_ct:
         cmd.append("--ct")
+    if apply_mask:
+        cmd+=['-a',out_path_mask]
 
     try:
         subprocess.run(cmd, check=True)
     except subprocess.CalledProcessError as e:
         raise RuntimeError(f"brainchop failed: {e}")
+
+    if apply_mask:
+        logging.info('Re-applying binary mask after brainchop')
+        out_img=ants.image_read(out_path)
+        out_img_mask=ants.image_read(out_path_mask)
+        out_img=out_img*(out_img_mask>0)
+        out_img.to_file(out_path)
 
 def check_nifti(file_list):
     """
@@ -348,7 +359,7 @@ def normalize(fnms, outdir = "", log_level = 'silent',  is_gpu = False, is_bet =
     do_synthsr(fnms[0], t1fnm, is_gpu, is_ct)
     # next: brain extract
     bt1fnm = add_prefix('b', t1fnm)
-    do_brainchop(t1fnm, bt1fnm, is_ct)
+    do_brainchop(t1fnm, bt1fnm, is_ct, apply_mask=True)
     # next: warp to template, apply warp to all images
     warped_input, warped_others = do_ants(template, bt1fnm, outdir, fnms)
     for fname, is_binary in zip(warped_others, are_binary):
